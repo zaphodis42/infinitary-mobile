@@ -1,3 +1,9 @@
+canonicalize_android_sdk_directory() {
+  local path="$1"
+  [[ -d "$path" ]] || return 1
+  (cd -P "$path" && pwd -P)
+}
+
 resolve_android_sdk_root() {
   local project_root="${1:?Pass the Android project root}"
   local helper_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -57,7 +63,7 @@ resolve_android_sdk_root() {
     if [[ "$candidate" != /* ]]; then
       candidate="$project_root/$candidate"
     fi
-    normalized_path="$(realpath -e -- "$candidate" 2>/dev/null || true)"
+    normalized_path="$(canonicalize_android_sdk_directory "$candidate" 2>/dev/null || true)"
     if [[ -z "$normalized_path" ]]; then
       printf 'Configured Android SDK path from %s does not exist: %s\n' "${sdk_sources[$index]}" "$candidate" >&2
       return 1

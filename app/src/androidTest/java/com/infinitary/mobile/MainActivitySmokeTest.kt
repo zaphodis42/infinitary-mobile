@@ -4,16 +4,25 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Rect
-import android.test.InstrumentationTestCase
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
 
-class MainActivitySmokeTest : InstrumentationTestCase() {
+@RunWith(AndroidJUnit4::class)
+class MainActivitySmokeTest {
+    @Test
     fun testRequestedPlaceholderLaunchWithoutNetworkPermission() {
-        val appInstrumentation = instrumentation
+        val appInstrumentation = InstrumentationRegistry.getInstrumentation()
         val targetContext = appInstrumentation.targetContext
         val launchIntent = targetContext.packageManager.getLaunchIntentForPackage(targetContext.packageName)
         assertNotNull("The installed app must expose a launcher intent", launchIntent)
@@ -23,7 +32,7 @@ class MainActivitySmokeTest : InstrumentationTestCase() {
         try {
             val layoutCompleted = CountDownLatch(1)
             var layoutFailure: AssertionError? = null
-            runTestOnUiThread {
+            appInstrumentation.runOnMainSync {
                 val content = activity.findViewById<ViewGroup>(android.R.id.content)
                 val greeting = content.getChildAt(0) as? TextView
                 if (greeting == null) {
@@ -81,7 +90,7 @@ class MainActivitySmokeTest : InstrumentationTestCase() {
                 packageInfo.requestedPermissions.orEmpty().contains(Manifest.permission.INTERNET),
             )
         } finally {
-            runTestOnUiThread { activity.finish() }
+            appInstrumentation.runOnMainSync { activity.finish() }
         }
     }
 }
