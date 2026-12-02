@@ -12,17 +12,18 @@ Use this Linux x86-64 build tuple; CI checks the package revisions and fails ins
 | Gradle wrapper and distribution | 8.13 | [Gradle binary distribution SHA-256](https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256): `20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78`; wrapper JAR SHA-256 `81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f` | Apache-2.0 | Android build maintainers |
 | Android Gradle Plugin | 8.13.2 | [Android release notes](https://developer.android.com/build/releases/past-releases/agp-8-13-0-release-notes) | Apache-2.0 | Android build maintainers |
 | Kotlin Gradle Plugin | 2.3.21 | [JetBrains compatibility guidance](https://kotlinlang.org/docs/gradle-configure-project.html) | Apache-2.0 | Android build maintainers |
+| Kotlin standard library | 2.3.21 | [Kotlin standard library source](https://github.com/JetBrains/kotlin/tree/v2.3.21/libraries/stdlib) | Apache-2.0 | Android build maintainers |
 | Android SDK platform | 36, revision 2 | [Google SDK package catalog](https://dl.google.com/android/repository/repository2-3.xml) | Android SDK License | Android platform maintainers |
 | Android SDK tools | Build Tools 35.0.0; command-line tools 19.0; platform-tools 37.0.3; emulator 37.3.10 | Exact package revisions are checked by `scripts/verify-android-sdk.sh` against installed `source.properties` files | Android SDK License | Android platform maintainers |
 | Emulator images | API 29 default x86_64 revision 8 and API 36 default x86_64 revision 2 | Exact package revisions are checked before emulator tests | Android SDK License | Android platform maintainers |
 | GitHub checkout action | Immutable commit `3d3c42e5aac5ba805825da76410c181273ba90b1` | [Upstream action source](https://github.com/actions/checkout/tree/3d3c42e5aac5ba805825da76410c181273ba90b1) | MIT | Android build maintainers |
 
-The app currently has no external runtime or AndroidX test-library dependencies. Its smoke test uses the Android platform instrumentation runner. Keep proposed libraries out of the project until their owner chooses and verifies their exact versions. Toolchain updates should change explicit pins and integrity values together, then pass the clean/offline build and both emulator checks.
+The app uses the Kotlin standard library at 2.3.21; it has no other external runtime or AndroidX test-library dependencies. Its smoke test uses the Android platform instrumentation runner. Gradle locking is enabled for app configurations, but the generated lockfile and dependency-verification metadata still need to be produced and checked in before the dependency graph can be claimed as locked. Generate them with `./gradlew --write-locks --write-verification-metadata sha256 :app:dependencies`, then review both `app/gradle.lockfile` and `gradle/verification-metadata.xml`. Keep proposed libraries out of the project until their owner chooses and verifies their exact versions. Toolchain updates should change explicit pins and integrity values together, regenerate and review the lock/verification files, then pass the clean/offline build and both emulator checks.
 
 ## Local build and checks
 
 1. Install the pinned JDK and Android SDK packages using Android Studio's SDK Manager or your approved package setup. The CI installer does not accept Android SDK license terms; it requires any needed terms to have been accepted already.
-2. Set `JAVA_HOME`, `ANDROID_SDK_ROOT` (or `ANDROID_HOME`), and add the SDK platform-tools to `PATH`.
+2. Set `JAVA_HOME`, `ANDROID_SDK_ROOT` (or `ANDROID_HOME`), and add the SDK platform-tools to `PATH`. If `local.properties` contains `sdk.dir`, it is the path Gradle selects; the SDK verifier requires it and any set Android SDK environment paths to resolve to the same directory.
 3. Verify the JDK, wrapper and installed SDK packages:
 
    ```sh
@@ -41,12 +42,12 @@ The app currently has no external runtime or AndroidX test-library dependencies.
 5. Run lint and the JVM unit-test task:
 
    ```sh
-   ./gradlew --offline --no-daemon :app:lintDebug :app:testDebugUnitTest
+   ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest
    ```
 
    The starter contains no JVM unit-test sources yet, so Gradle reports that task as `NO-SOURCE`; the instrumented launch check below exercises the existing screen.
 
-The Android smoke launcher is intended for the isolated Ubuntu CI runner with KVM acceleration. It creates a disposable emulator, verifies its actual API level, checks the app launch and permissions, runs the test three times, then stops the emulator. The API 29 run also confirms that the assertion rejects a changed placeholder before restoring the source file.
+The Android smoke launcher is intended for an isolated Ubuntu CI runner with KVM acceleration. It refuses to start when ADB already reports targets, creates a disposable emulator, binds the test task to that emulator’s serial, verifies its actual API level, checks the launcher-visible greeting and permissions, runs the test three times, then stops only its own emulator process. Public Android test artifacts may resolve during the first instrumentation run. The API 29 run also confirms that the assertion rejects a changed placeholder before restoring the source file.
 
 ```sh
 scripts/run-emulator-smoke.sh 29
@@ -57,4 +58,4 @@ scripts/run-emulator-smoke.sh 36
 
 `.github/workflows/android-checks.yml` runs on branch pushes with only `contents: read`. Checkout uses GitHub's ephemeral read-only token and does not persist it in Git configuration. The job has no repository secrets or app/service credentials: it downloads a public JDK archive, verifies its SHA-256 before use, verifies the wrapper and Android SDK package revisions, builds clean and offline, runs lint and unit tasks, and tests the existing app on stock API 29 and API 36 images. It does not contact Firebase, GCP, a relay, a production endpoint or signing services.
 
-The platform-level smoke test starts the placeholder activity, verifies its visible text, checks that the installed app does not request `INTERNET`, and asserts that the emulator is at the API level selected by the launcher. The CI script deliberately fails if KVM acceleration or a pinned package revision is unavailable.
+The platform-level smoke test launches the installed package through its launcher intent, verifies the visible greeting, checks that the app does not request `INTERNET`, and asserts that the emulator is at the API level selected by the launcher. The CI script deliberately fails if KVM acceleration or a pinned package revision is unavailable. Lint and instrumentation resolve public build artifacts online; the separate APK rebuild remains offline.

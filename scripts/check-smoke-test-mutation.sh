@@ -2,6 +2,7 @@
 set -euo pipefail
 
 api="${1:?Pass the emulator API level}"
+device_serial="${2:?Pass the owned emulator serial}"
 : "${RUNNER_TEMP:?The mutation check needs isolated runner storage}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
@@ -28,7 +29,8 @@ if text.count(original) != 1:
 source.write_text(text.replace(original, mutated, 1))
 PY
 
-if ./gradlew --offline --no-daemon --console=plain --rerun-tasks :app:connectedDebugAndroidTest > "$log" 2>&1; then
+if ./gradlew --no-daemon --console=plain \
+  "-Pandroid.injected.device.serial=$device_serial" :app:connectedDebugAndroidTest > "$log" 2>&1; then
   cat "$log"
   printf 'The instrumented test accepted a deliberately changed placeholder.\n' >&2
   exit 1

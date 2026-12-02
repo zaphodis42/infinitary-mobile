@@ -36,7 +36,20 @@ mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
 avd_name="infinitary-api-$api"
 image="system-images;android-$api;default;x86_64"
 emulator_log="$RUNNER_TEMP/emulator-api-$api.log"
+emulator_port=5554
+device_serial="emulator-$emulator_port"
 emulator_pid=''
+avd_created=false
+
+existing_devices="$("$adb" devices | awk '
+  /^List of devices attached$/ { listing = 1; next }
+  listing && NF { print }
+')"
+if [[ -n "$existing_devices" ]]; then
+  printf 'Refusing to start an emulator while pre-existing ADB targets are visible:\n%s\n' "$existing_devices" >&2
+  exit 1
+fi
+export ANDROID_SERIAL="$device_serial"
 
 cleanup() {
   local status=$?
@@ -44,25 +57,31 @@ cleanup() {
     cat "$emulator_log"
   fi
   if [[ -n "$emulator_pid" ]]; then
-    "$adb" -s emulator-5554 emu kill >/dev/null 2>&1 || true
     kill "$emulator_pid" >/dev/null 2>&1 || true
     wait "$emulator_pid" >/dev/null 2>&1 || true
   fi
-  "$avdmanager" --sdk_root="$sdk_root" delete avd --name "$avd_name" >/dev/null 2>&1 || true
+  if [[ "$avd_created" == true ]]; then
+    "$avdmanager" --sdk_root="$sdk_root" delete avd --name "$avd_name" >/dev/null 2>&1 || true
+  fi
   exit "$status"
 }
 trap cleanup EXIT
 
 printf 'no\n' | "$avdmanager" --sdk_root="$sdk_root" create avd \
   --force --name "$avd_name" --package "$image" --device pixel_2 --sdcard 512M
+avd_created=true
 "$emulator" -avd "$avd_name" -no-window -no-audio -no-boot-anim \
-  -no-snapshot -wipe-data -gpu swiftshader_indirect -accel on -port 5554 \
+  -no-snapshot -wipe-data -gpu swiftshader_indirect -accel on -port "$emulator_port" \
   > "$emulator_log" 2>&1 &
 emulator_pid=$!
 
-timeout 180 "$adb" -s emulator-5554 wait-for-device
+timeout 180 "$adb" -s "$device_serial" wait-for-device
+if ! kill -0 "$emulator_pid" 2>/dev/null; then
+  printf 'The API %s emulator process exited before its device became available.\n' "$api" >&2
+  exit 1
+fi
 deadline=$((SECONDS + 180))
-while [[ "$("$adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" != '1' ]]; do
+while [[ "$("$adb" -s "$device_serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" != '1' ]]; do
   if (( SECONDS >= deadline )); then
     printf 'The API %s emulator did not finish booting within 180 seconds.\n' "$api" >&2
     exit 1
@@ -73,7 +92,7 @@ while [[ "$("$adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null
   fi
   sleep 1
 done
-actual_api="$("$adb" -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')"
+actual_api="$("$adb" -s "$device_serial" shell getprop ro.build.version.sdk | tr -d '\r')"
 if [[ "$actual_api" != "$api" ]]; then
   printf 'Emulator API mismatch: expected %s, found %s.\n' "$api" "$actual_api" >&2
   exit 1
@@ -81,10 +100,10 @@ fi
 printf 'Booted stock Android API %s emulator.\n' "$actual_api"
 
 if [[ "$api" == '29' ]]; then
-  "$root/scripts/check-smoke-test-mutation.sh" "$api"
+  "$root/scripts/check-smoke-test-mutation.sh" "$api" "$device_serial"
 fi
 for pass in 1 2 3; do
   printf 'Instrumented smoke pass %s of 3 on API %s.\n' "$pass" "$api"
-  ./gradlew --offline --no-daemon --console=plain --rerun-tasks \
-    :app:connectedDebugAndroidTest
+  ./gradlew --no-daemon --console=plain \
+    "-Pandroid.injected.device.serial=$device_serial" :app:connectedDebugAndroidTest
 done

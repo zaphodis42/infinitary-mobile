@@ -18,6 +18,7 @@ rm "$archive"
 
 grep -Fqx 'JAVA_VERSION="17.0.21"' "$install_dir/release"
 grep -Fqx 'IMPLEMENTOR="Eclipse Adoptium"' "$install_dir/release"
+grep -Fqx 'IMPLEMENTOR_VERSION="Temurin-17.0.21+2"' "$install_dir/release"
 "$install_dir/bin/java" -version
 printf 'JAVA_HOME=%s\n' "$install_dir" >> "$GITHUB_ENV"
 printf '%s\n' "$install_dir/bin" >> "$GITHUB_PATH"
