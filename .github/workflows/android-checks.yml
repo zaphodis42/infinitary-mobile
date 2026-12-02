@@ -37,6 +37,12 @@ jobs:
       - name: Install and verify pinned Android SDK packages
         run: scripts/install-ci-android-sdk.sh
 
+      - name: Require committed dependency lock and verification files
+        run: |
+          test -s app/gradle.lockfile
+          test -s gradle/verification-metadata.xml
+          git ls-files --error-unmatch app/gradle.lockfile gradle/verification-metadata.xml >/dev/null
+
       - name: Record tool versions
         run: |
           java -version

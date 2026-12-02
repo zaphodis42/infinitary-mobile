@@ -9,11 +9,10 @@ esac
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
-sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-if [[ -z "$sdk_root" ]]; then
-  printf 'Set ANDROID_SDK_ROOT or ANDROID_HOME to the Android SDK directory.\n' >&2
-  exit 1
-fi
+source "$root/scripts/android-sdk-selection.sh"
+sdk_root="$(resolve_android_sdk_root "$root")"
+export ANDROID_HOME="$sdk_root"
+export ANDROID_SDK_ROOT="$sdk_root"
 if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
   printf 'The CI runner needs readable and writable /dev/kvm for this emulator check.\n' >&2
   exit 1
@@ -30,25 +29,16 @@ for executable in "$avdmanager" "$emulator" "$adb"; do
 done
 
 : "${RUNNER_TEMP:?The emulator needs isolated runner storage}"
-export ANDROID_USER_HOME="${ANDROID_USER_HOME:-$RUNNER_TEMP/android-user-home}"
-export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$ANDROID_USER_HOME/avd}"
-mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+run_storage="$(mktemp -d "$RUNNER_TEMP/android-smoke-api-$api.XXXXXX")"
+export ANDROID_USER_HOME="$run_storage/android-user-home"
+export ANDROID_AVD_HOME="$run_storage/avd"
 avd_name="infinitary-api-$api"
 image="system-images;android-$api;default;x86_64"
-emulator_log="$RUNNER_TEMP/emulator-api-$api.log"
+emulator_log="$run_storage/emulator.log"
 emulator_port=5554
 device_serial="emulator-$emulator_port"
 emulator_pid=''
-avd_created=false
 
-existing_devices="$("$adb" devices | awk '
-  /^List of devices attached$/ { listing = 1; next }
-  listing && NF { print }
-')"
-if [[ -n "$existing_devices" ]]; then
-  printf 'Refusing to start an emulator while pre-existing ADB targets are visible:\n%s\n' "$existing_devices" >&2
-  exit 1
-fi
 export ANDROID_SERIAL="$device_serial"
 
 cleanup() {
@@ -60,16 +50,23 @@ cleanup() {
     kill "$emulator_pid" >/dev/null 2>&1 || true
     wait "$emulator_pid" >/dev/null 2>&1 || true
   fi
-  if [[ "$avd_created" == true ]]; then
-    "$avdmanager" --sdk_root="$sdk_root" delete avd --name "$avd_name" >/dev/null 2>&1 || true
-  fi
+  rm -rf -- "$run_storage"
   exit "$status"
 }
 trap cleanup EXIT
 
+mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+existing_devices="$("$adb" devices | awk '
+  /^List of devices attached$/ { listing = 1; next }
+  listing && NF { print }
+')"
+if [[ -n "$existing_devices" ]]; then
+  printf 'Refusing to start an emulator while pre-existing ADB targets are visible:\n%s\n' "$existing_devices" >&2
+  exit 1
+fi
+
 printf 'no\n' | "$avdmanager" --sdk_root="$sdk_root" create avd \
-  --force --name "$avd_name" --package "$image" --device pixel_2 --sdcard 512M
-avd_created=true
+  --name "$avd_name" --package "$image" --device pixel_2 --sdcard 512M
 "$emulator" -avd "$avd_name" -no-window -no-audio -no-boot-anim \
   -no-snapshot -wipe-data -gpu swiftshader_indirect -accel on -port "$emulator_port" \
   > "$emulator_log" 2>&1 &
@@ -105,5 +102,5 @@ fi
 for pass in 1 2 3; do
   printf 'Instrumented smoke pass %s of 3 on API %s.\n' "$pass" "$api"
   ./gradlew --no-daemon --console=plain \
-    "-Pandroid.injected.device.serial=$device_serial" :app:connectedDebugAndroidTest
+    "-Pandroid.injected.device.serial=$device_serial" :app:connectedDebugAndroidTest --rerun
 done

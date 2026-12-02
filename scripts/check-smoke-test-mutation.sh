@@ -30,7 +30,7 @@ source.write_text(text.replace(original, mutated, 1))
 PY
 
 if ./gradlew --no-daemon --console=plain \
-  "-Pandroid.injected.device.serial=$device_serial" :app:connectedDebugAndroidTest > "$log" 2>&1; then
+  "-Pandroid.injected.device.serial=$device_serial" :app:connectedDebugAndroidTest --rerun > "$log" 2>&1; then
   cat "$log"
   printf 'The instrumented test accepted a deliberately changed placeholder.\n' >&2
   exit 1

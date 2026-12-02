@@ -18,12 +18,22 @@ Use this Linux x86-64 build tuple; CI checks the package revisions and fails ins
 | Emulator images | API 29 default x86_64 revision 8 and API 36 default x86_64 revision 2 | Exact package revisions are checked before emulator tests | Android SDK License | Android platform maintainers |
 | GitHub checkout action | Immutable commit `3d3c42e5aac5ba805825da76410c181273ba90b1` | [Upstream action source](https://github.com/actions/checkout/tree/3d3c42e5aac5ba805825da76410c181273ba90b1) | MIT | Android build maintainers |
 
-The app uses the Kotlin standard library at 2.3.21; it has no other external runtime or AndroidX test-library dependencies. Its smoke test uses the Android platform instrumentation runner. Gradle locking is enabled for app configurations, but the generated lockfile and dependency-verification metadata still need to be produced and checked in before the dependency graph can be claimed as locked. Generate them with `./gradlew --write-locks --write-verification-metadata sha256 :app:dependencies`, then review both `app/gradle.lockfile` and `gradle/verification-metadata.xml`. Keep proposed libraries out of the project until their owner chooses and verifies their exact versions. Toolchain updates should change explicit pins and integrity values together, regenerate and review the lock/verification files, then pass the clean/offline build and both emulator checks.
+The app uses the Kotlin standard library at 2.3.21; it has no other external runtime or AndroidX test-library dependencies. Its smoke test uses the Android platform instrumentation runner. Gradle locking is enabled for app configurations, and CI requires both the tracked `app/gradle.lockfile` and `gradle/verification-metadata.xml` before building. Gradle applies the lock state and verifies resolved artifacts against the checked-in SHA-256 metadata. To regenerate the files after an intentional dependency change, use an isolated machine with the pinned JDK and public repositories, then run:
+
+```sh
+./gradlew --no-daemon --console=plain --write-locks --write-verification-metadata sha256 \
+  :app:assembleDebug \
+  :app:lintDebug \
+  :app:testDebugUnitTest \
+  :app:assembleDebugAndroidTest
+```
+
+This resolves the application build, lint, unit-test and instrumentation APK inputs without launching an emulator. Review and commit both generated files together; CI fails before its first build if either is missing or untracked. Keep proposed libraries out of the project until their owner chooses and verifies their exact versions. Toolchain updates should change explicit pins and integrity values together, regenerate and review the lock/verification files, then pass the clean/offline build and both emulator checks.
 
 ## Local build and checks
 
 1. Install the pinned JDK and Android SDK packages using Android Studio's SDK Manager or your approved package setup. The CI installer does not accept Android SDK license terms; it requires any needed terms to have been accepted already.
-2. Set `JAVA_HOME`, `ANDROID_SDK_ROOT` (or `ANDROID_HOME`), and add the SDK platform-tools to `PATH`. If `local.properties` contains `sdk.dir`, it is the path Gradle selects; the SDK verifier requires it and any set Android SDK environment paths to resolve to the same directory.
+2. Set `JAVA_HOME`, `ANDROID_SDK_ROOT` (or `ANDROID_HOME`), and add the SDK platform-tools to `PATH`. The verifier, installer and smoke launcher parse `local.properties` with Java Properties; if `sdk.dir` is set, it and any set Android SDK environment paths must resolve to the same directory Gradle uses.
 3. Verify the JDK, wrapper and installed SDK packages:
 
    ```sh
@@ -47,7 +57,7 @@ The app uses the Kotlin standard library at 2.3.21; it has no other external run
 
    The starter contains no JVM unit-test sources yet, so Gradle reports that task as `NO-SOURCE`; the instrumented launch check below exercises the existing screen.
 
-The Android smoke launcher is intended for an isolated Ubuntu CI runner with KVM acceleration. It refuses to start when ADB already reports targets, creates a disposable emulator, binds the test task to that emulator’s serial, verifies its actual API level, checks the launcher-visible greeting and permissions, runs the test three times, then stops only its own emulator process. Public Android test artifacts may resolve during the first instrumentation run. The API 29 run also confirms that the assertion rejects a changed placeholder before restoring the source file.
+The Android smoke launcher is intended for an isolated Ubuntu CI runner with KVM acceleration. Each invocation creates a fresh `ANDROID_USER_HOME` and `ANDROID_AVD_HOME` below a unique runner-temp directory, so it does not reuse or overwrite an inherited or saved AVD. It refuses to start when ADB already reports targets, creates the AVD without force-overwrite, binds the test task to its serial, verifies the actual API level, checks the launcher-visible greeting and permissions, and runs the test three times. Cleanup stops only the emulator process it started and removes only that fresh directory. Public Android test artifacts may resolve during the first instrumentation run. The API 29 run also confirms that the assertion rejects a changed placeholder before restoring the source file.
 
 ```sh
 scripts/run-emulator-smoke.sh 29

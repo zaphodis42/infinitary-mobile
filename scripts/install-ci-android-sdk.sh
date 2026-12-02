@@ -2,11 +2,11 @@
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-if [[ -z "$sdk_root" ]]; then
-  printf 'Set ANDROID_SDK_ROOT or ANDROID_HOME to the Android SDK directory.\n' >&2
-  exit 1
-fi
+repo_root="$(cd "$script_dir/.." && pwd)"
+source "$script_dir/android-sdk-selection.sh"
+sdk_root="$(resolve_android_sdk_root "$repo_root")"
+export ANDROID_HOME="$sdk_root"
+export ANDROID_SDK_ROOT="$sdk_root"
 
 if [[ ! -s "$sdk_root/licenses/android-sdk-license" ]]; then
   printf 'The Android SDK license must already be accepted; this installer does not accept it.\n' >&2
@@ -39,5 +39,5 @@ if [[ -n "${GITHUB_PATH:-}" ]]; then
   printf '%s\n' "$sdk_root/cmdline-tools/19.0/bin" "$sdk_root/platform-tools" "$sdk_root/emulator" >> "$GITHUB_PATH"
 fi
 if [[ -n "${GITHUB_ENV:-}" ]]; then
-  printf 'ANDROID_SDK_ROOT=%s\n' "$sdk_root" >> "$GITHUB_ENV"
+  printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk_root" "$sdk_root" >> "$GITHUB_ENV"
 fi
