@@ -20,17 +20,18 @@ Use this Linux x86-64 build tuple; CI checks the package revisions and fails ins
 | Emulator images | API 29 default x86_64 revision 8 and API 36 default x86_64 revision 2 | Exact package revisions are checked before emulator tests | Android SDK License | Android platform maintainers |
 | GitHub checkout action | Immutable commit `3d3c42e5aac5ba805825da76410c181273ba90b1` | [Upstream action source](https://github.com/actions/checkout/tree/3d3c42e5aac5ba805825da76410c181273ba90b1) | MIT | Android build maintainers |
 
-The app runtime uses the Kotlin standard library at 2.3.21. The instrumentation test uses AndroidX Test runner 1.6.2 and its JUnit extension 1.2.1; the generation command below records these test-only dependencies and their transitives. Gradle locking is enabled for app configurations, and CI requires both the tracked `app/gradle.lockfile` and `gradle/verification-metadata.xml` before building. Gradle applies the lock state and verifies resolved artifacts against the checked-in SHA-256 metadata. To regenerate the files after an intentional dependency change, use an isolated machine with the pinned JDK and public repositories, then run:
+The app runtime uses the Kotlin standard library at 2.3.21. The instrumentation test uses AndroidX Test runner 1.6.2 and its JUnit extension 1.2.1; the generation command below records these test-only dependencies and their transitives. Strict dependency locking covers every app configuration, so resolving a configuration without lock state fails. CI requires both the tracked `app/gradle.lockfile` and `gradle/verification-metadata.xml` before building, then records the `:app:dependencies` report in the workflow logs. Gradle verifies resolved artifacts against the checked-in SHA-256 metadata. To regenerate the files after an intentional dependency change, use an isolated machine with the pinned JDK and public repositories, then run:
 
 ```sh
 ./gradlew --no-daemon --console=plain --write-locks --write-verification-metadata sha256 \
   :app:assembleDebug \
   :app:lintDebug \
   :app:testDebugUnitTest \
-  :app:assembleDebugAndroidTest
+  :app:assembleDebugAndroidTest \
+  :app:dependencies
 ```
 
-This resolves the application build, lint, unit-test and instrumentation APK inputs without launching an emulator. Review and commit both generated files together; CI fails before its first build if either is missing or untracked. Keep proposed libraries out of the project until their owner chooses and verifies their exact versions. Toolchain updates should change explicit pins and integrity values together, regenerate and review the lock/verification files, then pass the clean/offline build and both emulator checks.
+This resolves the application build, lint, unit-test and instrumentation APK inputs, and produces the app dependency report without launching an emulator. Review and commit both generated files together; CI fails before its first build if either is missing or untracked. Keep proposed libraries out of the project until their owner chooses and verifies their exact versions. Toolchain updates should change explicit pins and integrity values together, regenerate and review the lock/verification files, then pass the clean/offline build and both emulator checks.
 
 ## Local build and checks
 
