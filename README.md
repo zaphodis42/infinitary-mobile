@@ -1,12 +1,60 @@
 # Infinitary Mobile
 
-A starting point for the Infinitary Android app, built with Kotlin and Gradle.
+A native Android starting point built with Kotlin and Gradle. The app currently displays a placeholder and has no network service or release configuration.
 
-## Requirements
+## Pinned build toolchain
 
-- Android Studio with Android SDK 35
-- JDK 17
+Use this Linux x86-64 build tuple; CI checks the package revisions and fails instead of selecting a different revision.
 
-Open this directory in Android Studio, allow Gradle to sync, then run the `app` configuration on an emulator or connected Android device.
+| Component | Pin | Source and integrity | License | Update owner |
+| --- | --- | --- | --- | --- |
+| Temurin JDK | 17.0.21.1+2 | [Eclipse Adoptium release](https://github.com/adoptium/temurin17-binaries/releases/tag/jdk-17.0.21.1%2B2), Linux x64 archive SHA-256 `0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4` | GPL-2.0 with the OpenJDK Classpath Exception | Android build maintainers |
+| Gradle wrapper and distribution | 8.13 | [Gradle binary distribution SHA-256](https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256): `20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78`; wrapper JAR SHA-256 `81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f` | Apache-2.0 | Android build maintainers |
+| Android Gradle Plugin | 8.13.2 | [Android release notes](https://developer.android.com/build/releases/past-releases/agp-8-13-0-release-notes) | Apache-2.0 | Android build maintainers |
+| Kotlin Gradle Plugin | 2.3.21 | [JetBrains compatibility guidance](https://kotlinlang.org/docs/gradle-configure-project.html) | Apache-2.0 | Android build maintainers |
+| Android SDK platform | 36, revision 2 | [Google SDK package catalog](https://dl.google.com/android/repository/repository2-3.xml) | Android SDK License | Android platform maintainers |
+| Android SDK tools | Build Tools 35.0.0; command-line tools 19.0; platform-tools 37.0.3; emulator 37.3.10 | Exact package revisions are checked by `scripts/verify-android-sdk.sh` against installed `source.properties` files | Android SDK License | Android platform maintainers |
+| Emulator images | API 29 default x86_64 revision 8 and API 36 default x86_64 revision 2 | Exact package revisions are checked before emulator tests | Android SDK License | Android platform maintainers |
+| GitHub checkout action | Immutable commit `3d3c42e5aac5ba805825da76410c181273ba90b1` | [Upstream action source](https://github.com/actions/checkout/tree/3d3c42e5aac5ba805825da76410c181273ba90b1) | MIT | Android build maintainers |
 
-The initial app launches a simple placeholder screen. Android app behavior and service integration will be added in follow-up work.
+The app currently has no external runtime or AndroidX test-library dependencies. Its smoke test uses the Android platform instrumentation runner. Keep proposed libraries out of the project until their owner chooses and verifies their exact versions. Toolchain updates should change explicit pins and integrity values together, then pass the clean/offline build and both emulator checks.
+
+## Local build and checks
+
+1. Install the pinned JDK and Android SDK packages using Android Studio's SDK Manager or your approved package setup. The CI installer does not accept Android SDK license terms; it requires any needed terms to have been accepted already.
+2. Set `JAVA_HOME`, `ANDROID_SDK_ROOT` (or `ANDROID_HOME`), and add the SDK platform-tools to `PATH`.
+3. Verify the JDK, wrapper and installed SDK packages:
+
+   ```sh
+   scripts/verify-jdk.sh
+   scripts/verify-gradle-wrapper.sh
+   scripts/verify-android-sdk.sh
+   ```
+
+4. Build from clean outputs, then rebuild offline using the populated Gradle cache:
+
+   ```sh
+   ./gradlew --no-daemon clean :app:assembleDebug
+   ./gradlew --offline --no-daemon --rerun-tasks clean :app:assembleDebug
+   ```
+
+5. Run lint and the JVM unit-test task:
+
+   ```sh
+   ./gradlew --offline --no-daemon :app:lintDebug :app:testDebugUnitTest
+   ```
+
+   The starter contains no JVM unit-test sources yet, so Gradle reports that task as `NO-SOURCE`; the instrumented launch check below exercises the existing screen.
+
+The Android smoke launcher is intended for the isolated Ubuntu CI runner with KVM acceleration. It creates a disposable emulator, verifies its actual API level, checks the app launch and permissions, runs the test three times, then stops the emulator. The API 29 run also confirms that the assertion rejects a changed placeholder before restoring the source file.
+
+```sh
+scripts/run-emulator-smoke.sh 29
+scripts/run-emulator-smoke.sh 36
+```
+
+## Credential-free CI
+
+`.github/workflows/android-checks.yml` runs on branch pushes with only `contents: read`. Checkout uses GitHub's ephemeral read-only token and does not persist it in Git configuration. The job has no repository secrets or app/service credentials: it downloads a public JDK archive, verifies its SHA-256 before use, verifies the wrapper and Android SDK package revisions, builds clean and offline, runs lint and unit tasks, and tests the existing app on stock API 29 and API 36 images. It does not contact Firebase, GCP, a relay, a production endpoint or signing services.
+
+The platform-level smoke test starts the placeholder activity, verifies its visible text, checks that the installed app does not request `INTERNET`, and asserts that the emulator is at the API level selected by the launcher. The CI script deliberately fails if KVM acceleration or a pinned package revision is unavailable.

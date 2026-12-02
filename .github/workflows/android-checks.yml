@@ -1,0 +1,75 @@
+name: Android build and smoke checks
+
+on:
+  push:
+    branches:
+      - '**'
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android checks without service credentials
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out source without persisting the workflow token
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Isolate build caches and Android homes
+        run: |
+          printf 'GRADLE_USER_HOME=%s/gradle-user-home\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'ANDROID_USER_HOME=%s/android-user-home\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'ANDROID_AVD_HOME=%s/android-avd\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Install checksum-verified Temurin JDK
+        run: scripts/install-ci-jdk.sh
+
+      - name: Verify selected JDK
+        run: scripts/verify-jdk.sh
+
+      - name: Verify Gradle wrapper JAR
+        run: scripts/verify-gradle-wrapper.sh
+
+      - name: Install and verify pinned Android SDK packages
+        run: scripts/install-ci-android-sdk.sh
+
+      - name: Record tool versions
+        run: |
+          java -version
+          ./gradlew --no-daemon --console=plain --version
+
+      - name: Build debug APK from a clean checkout
+        run: ./gradlew --no-daemon --console=plain clean :app:assembleDebug
+
+      - name: Rebuild APK offline from the populated dependency cache
+        run: ./gradlew --offline --no-daemon --console=plain --rerun-tasks clean :app:assembleDebug
+
+      - name: Run lint and JVM unit-test task
+        run: ./gradlew --offline --no-daemon --console=plain :app:lintDebug :app:testDebugUnitTest
+
+      - name: Launch and test on API 29
+        run: scripts/run-emulator-smoke.sh 29
+
+      - name: Launch and test on API 36
+        run: scripts/run-emulator-smoke.sh 36
+
+      - name: Summarize verified build outputs
+        run: |
+          apk='app/build/outputs/apk/debug/app-debug.apk'
+          test -f "$apk"
+          {
+            printf '## Android build evidence\n\n'
+            printf '%s\n' '- Temurin JDK 17.0.21.1+2 archive checksum verified before use.'
+            printf '%s\n' '- Gradle 8.13 binary distribution checksum enforced by the wrapper.'
+            printf '%s\n' '- Android Gradle Plugin 8.13.2, Kotlin 2.3.21 and pinned Android SDK package revisions.'
+            printf '%s\n' '- Clean build, offline rebuild, lint and unit-test task completed.'
+            printf '%s\n' '- Instrumented placeholder and no-INTERNET-permission check passed three times on API 29 and API 36.'
+            printf '\nDebug APK SHA-256: `%s`\n' "$(sha256sum "$apk" | cut -d ' ' -f 1)"
+            printf '\n'
+            java -version 2>&1
+            ./gradlew --offline --no-daemon --console=plain --version
+          } >> "$GITHUB_STEP_SUMMARY"
