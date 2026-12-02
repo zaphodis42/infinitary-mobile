@@ -51,9 +51,6 @@ jobs:
       - name: Build debug APK from a clean checkout
         run: ./gradlew --no-daemon --console=plain clean :app:assembleDebug
 
-      - name: Record locked app dependency report
-        run: ./gradlew --no-daemon --console=plain :app:dependencies
-
       - name: Rebuild APK offline from the populated dependency cache
         run: |
           ./gradlew --offline --no-daemon --console=plain --rerun-tasks clean :app:assembleDebug
@@ -61,6 +58,9 @@ jobs:
           test -s "$apk"
           sha256="$(sha256sum "$apk" | awk '{print $1}')"
           printf '\nOffline rebuilt APK SHA-256: `%s`\n' "$sha256" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record locked app dependency report
+        run: ./gradlew --no-daemon --console=plain :app:dependencies
 
       - name: Run lint and JVM unit-test task
         run: ./gradlew --no-daemon --console=plain :app:lintDebug :app:testDebugUnitTest
@@ -78,7 +78,7 @@ jobs:
             printf '%s\n' '- Temurin JDK 17.0.21.1+2 archive checksum verified before use.'
             printf '%s\n' '- Gradle 8.13 binary distribution checksum enforced by the wrapper.'
             printf '%s\n' '- Android Gradle Plugin 8.13.2, Kotlin 2.3.21 and pinned Android SDK package revisions.'
-            printf '%s\n' '- Clean build and locked app dependency report, offline rebuild, lint and unit-test task completed.'
+            printf '%s\n' '- Clean build and offline rebuild, locked app dependency report, lint and unit-test task completed.'
             printf '%s\n' '- Instrumented placeholder and no-INTERNET-permission check passed three times on API 29 and API 36.'
             printf '\n'
             java -version 2>&1
