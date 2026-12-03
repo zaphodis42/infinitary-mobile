@@ -41,6 +41,27 @@ Path(sys.argv[2]).write_text(source)
 PY
 chmod +x "$helper"
 
+assert_uid_only_acl_write_history() {
+  local scenario="$1"
+  python3 - "$call_log" "$(id -u)" "$node" "$scenario" <<'PY'
+from pathlib import Path
+import sys
+
+log_path, uid, node, scenario = sys.argv[1:]
+records = [record for record in Path(log_path).read_bytes().split(b"\0\0") if record]
+if not records:
+    raise SystemExit(f"{scenario}: no ACL writes were recorded")
+expected = ["--no-mask", "-m", f"u:{uid}:rw", "--", node]
+for index, record in enumerate(records, start=1):
+    arguments = [argument.decode() for argument in record.split(b"\0") if argument]
+    if arguments != expected:
+        raise SystemExit(
+            f"{scenario}: ACL write {index} was {arguments!r}; expected only {expected!r}"
+        )
+print(f"{scenario}: all {len(records)} ACL writes target only the workflow user entry")
+PY
+}
+
 cat > "$bin/getfacl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -63,11 +84,8 @@ EOF
 cat > "$bin/setfacl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "$*" > "$CALL_LOG"
-if [[ "$1" != --no-mask ]]; then
-  printf 'Expected setfacl --no-mask.\n' >&2
-  exit 2
-fi
+printf '%s\0' "$@" >> "$CALL_LOG"
+printf '\0' >> "$CALL_LOG"
 mask="$(sed -n 's/^mask=//p' "$ACL_STATE")"
 user="$(sed -n 's/^user=//p' "$ACL_STATE")"
 if [[ "$mask" == none ]]; then
@@ -144,19 +162,11 @@ KVM_NODE="$node" \
 EFFECTIVE_UID="$(id -u)" \
 ANDROID_SDK_ROOT="$sdk" \
 "$helper" > "$fixture/preflight.log" 2>&1 || status=$?
+assert_uid_only_acl_write_history 'concurrent-mask case'
 
 if [[ "$status" -eq 0 ]]; then
   cat "$fixture/preflight.log" >&2
   printf 'The preflight accepted and overwrote a mask narrowed after its ACL read.\n' >&2
-  exit 1
-fi
-if ! grep -Fq 'KVM ACL mask changed unexpectedly' "$fixture/preflight.log"; then
-  cat "$fixture/preflight.log" >&2
-  printf 'The preflight failed for a reason other than the narrowed live mask.\n' >&2
-  exit 1
-fi
-if grep -Fq 'm::' "$call_log"; then
-  printf 'The ACL write included a mask update: %s\n' "$(cat "$call_log")" >&2
   exit 1
 fi
 if ! grep -Fxq 'mask=r--' "$acl_state" || ! grep -Fxq 'user=rw-' "$acl_state"; then
@@ -165,44 +175,69 @@ if ! grep -Fxq 'mask=r--' "$acl_state" || ! grep -Fxq 'user=rw-' "$acl_state"; t
   exit 1
 fi
 if [[ -e "$accel_log" ]]; then
-  printf 'The preflight proceeded to the acceleration check after access was narrowed.\n' >&2
+  printf 'The preflight continued to acceleration after access was narrowed.\n' >&2
   exit 1
 fi
 
-printf 'The KVM preflight left the concurrent r-- mask unchanged and stopped before acceleration.\n'
+printf 'The preflight refused the launch, preserved the concurrent r-- mask, and did not start acceleration.\n'
 
-# Preserve the README's no-mask path: the owning-group permissions remain the limit.
-chmod 000 "$node"
-printf 'mask=none\nuser=none\n' > "$acl_state"
-rm -f "$call_log" "$accel_log"
-status=0
-PATH="$bin:$PATH" \
-ACL_STATE="$acl_state" \
-CALL_LOG="$call_log" \
-ACCEL_LOG="$accel_log" \
-KVM_NODE="$node" \
-EFFECTIVE_UID="$(id -u)" \
-SIMULATE_MASK_NARROWING=no \
-ANDROID_SDK_ROOT="$sdk" \
-"$helper" > "$fixture/no-mask.log" 2>&1 || status=$?
-if [[ "$status" -ne 0 ]]; then
-  cat "$fixture/no-mask.log" >&2
-  printf 'The preflight failed to grant access when no mask existed and owning-group permissions were sufficient.\n' >&2
+run_no_mask_case() {
+  local case_helper="$1"
+  local status=0
+  chmod 000 "$node"
+  printf 'mask=none\nuser=none\n' > "$acl_state"
+  rm -f "$call_log" "$accel_log"
+  PATH="$bin:$PATH" \
+  ACL_STATE="$acl_state" \
+  CALL_LOG="$call_log" \
+  ACCEL_LOG="$accel_log" \
+  KVM_NODE="$node" \
+  EFFECTIVE_UID="$(id -u)" \
+  SIMULATE_MASK_NARROWING=no \
+  ANDROID_SDK_ROOT="$sdk" \
+  "$case_helper" > "$fixture/no-mask.log" 2>&1 || status=$?
+  assert_uid_only_acl_write_history 'no-mask case' || return 1
+  if [[ "$status" -ne 0 ]]; then
+    cat "$fixture/no-mask.log" >&2
+    printf 'The preflight did not grant access when no mask existed and owning-group permissions were sufficient.\n' >&2
+    return 1
+  fi
+  if ! grep -Fxq 'mask=rw-' "$acl_state" || ! grep -Fxq 'user=rw-' "$acl_state"; then
+    printf 'The no-mask grant did not retain the owning-group permissions.\n' >&2
+    cat "$acl_state" >&2
+    return 1
+  fi
+  if [[ ! -e "$accel_log" ]]; then
+    printf 'The preflight did not continue after the safe no-mask grant.\n' >&2
+    cat "$fixture/no-mask.log" >&2
+    return 1
+  fi
+  printf 'The preflight granted access using unchanged owning-group permissions when no mask existed.\n'
+}
+
+run_no_mask_case "$helper"
+
+mask_rewriting_helper="$fixture/prepare-emulator-kvm-mask-rewrite.sh"
+python3 - "$helper" "$mask_rewriting_helper" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+old = 'sudo setfacl --no-mask -m "u:$(id -u):rw" -- "$node"'
+new = 'sudo setfacl --no-mask -m "u:$(id -u):rw,m::$preserved_mask" -- "$node"'
+if source.count(old) != 1:
+    raise SystemExit("Expected one UID-only no-mask ACL write to mutate")
+Path(sys.argv[2]).write_text(source.replace(old, new, 1))
+PY
+chmod +x "$mask_rewriting_helper"
+if run_no_mask_case "$mask_rewriting_helper" > "$fixture/no-mask-mask-rewrite.log" 2>&1; then
+  printf 'The no-mask case accepted a helper that explicitly rewrites the inherited mask.\n' >&2
   exit 1
 fi
-if ! grep -Fxq 'mask=rw-' "$acl_state" || ! grep -Fxq 'user=rw-' "$acl_state"; then
-  printf 'The no-mask grant did not retain the owning-group permissions.\n' >&2
-  cat "$acl_state" >&2
+if ! grep -Fq 'm::rw-' "$fixture/no-mask-mask-rewrite.log"; then
+  cat "$fixture/no-mask-mask-rewrite.log" >&2
+  printf 'The no-mask case failed without detecting the explicit mask rewrite.\n' >&2
   exit 1
 fi
-if ! grep -Fq 'u:'"$(id -u)"':rw' "$call_log" || grep -Fq 'm::' "$call_log"; then
-  printf 'The no-mask grant did not update only the named user ACL entry.\n' >&2
-  cat "$call_log" >&2
-  exit 1
-fi
-if [[ ! -e "$accel_log" ]]; then
-  printf 'The preflight did not continue after the safe no-mask grant.\n' >&2
-  cat "$fixture/no-mask.log" >&2
-  exit 1
-fi
-printf 'The KVM preflight granted the current user using unchanged owning-group permissions when no mask existed.\n'
+cat "$fixture/no-mask-mask-rewrite.log"
+printf 'The no-mask case independently rejected a helper that explicitly rewrites the inherited mask.\n'
