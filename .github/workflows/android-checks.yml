@@ -57,6 +57,7 @@ jobs:
           apk='app/build/outputs/apk/debug/app-debug.apk'
           test -s "$apk"
           sha256="$(sha256sum "$apk" | awk '{print $1}')"
+          printf 'Offline rebuilt APK SHA-256: %s\n' "$sha256"
           printf '\nOffline rebuilt APK SHA-256: `%s`\n' "$sha256" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record locked app dependency report
@@ -64,6 +65,28 @@ jobs:
 
       - name: Run lint and JVM unit-test task
         run: ./gradlew --no-daemon --console=plain :app:lintDebug :app:testDebugUnitTest
+
+      - name: Preflight accelerated emulator access
+        run: |
+          set -euo pipefail
+          node=/dev/kvm
+          id
+          if [[ ! -c "$node" ]]; then
+            printf 'KVM character device missing or invalid: %s\n' "$node" >&2
+            ls -ld "$node" /sys/class/misc/kvm /sys/class/misc/kvm/dev >&2 || true
+            grep -m1 -woE 'vmx|svm' /proc/cpuinfo >&2 || true
+            exit 1
+          fi
+          stat -Lc '%F %a uid=%u gid=%g' -- "$node"
+          getfacl -p -- "$node"
+          if [[ ! -r "$node" || ! -w "$node" ]]; then
+            sudo setfacl -m "u:$(id -u):rw" -- "$node"
+          fi
+          getfacl -p -- "$node"
+          [[ -r "$node" && -w "$node" ]]
+          accel="$(LC_ALL=C "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check 2>&1)" || { printf '%s\n' "$accel" >&2; exit 1; }
+          printf '%s\n' "$accel"
+          grep -Eq '^KVM.*is installed and usable' <<< "$accel"
 
       - name: Launch and test on API 29
         run: scripts/run-emulator-smoke.sh 29
