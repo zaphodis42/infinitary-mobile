@@ -13,9 +13,22 @@ if [[ ! -s "$sdk_root/licenses/android-sdk-license" ]]; then
   exit 1
 fi
 
-bootstrap_sdkmanager="$(command -v sdkmanager || true)"
+bootstrap_sdkmanager=''
+for candidate in \
+  "$sdk_root/cmdline-tools/19.0/bin/sdkmanager" \
+  "$sdk_root/cmdline-tools/latest/bin/sdkmanager" \
+  "$sdk_root"/cmdline-tools/*/bin/sdkmanager \
+  "$sdk_root/tools/bin/sdkmanager"; do
+  if [[ -x "$candidate" ]]; then
+    bootstrap_sdkmanager="$candidate"
+    break
+  fi
+done
 if [[ -z "$bootstrap_sdkmanager" ]]; then
-  printf 'sdkmanager is required to install pinned Android SDK packages.\n' >&2
+  bootstrap_sdkmanager="$(command -v sdkmanager || true)"
+fi
+if [[ -z "$bootstrap_sdkmanager" ]]; then
+  printf 'sdkmanager is required to install pinned Android SDK packages (not found in the selected SDK root or PATH).\n' >&2
   exit 1
 fi
 
