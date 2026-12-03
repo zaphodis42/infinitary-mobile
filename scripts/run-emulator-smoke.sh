@@ -65,7 +65,7 @@ if [[ -n "$existing_devices" ]]; then
   exit 1
 fi
 
-printf 'no\n' | "$avdmanager" --sdk_root="$sdk_root" create avd \
+printf 'no\n' | "$avdmanager" create avd \
   --name "$avd_name" --package "$image" --device pixel_2 --sdcard 512M
 "$emulator" -avd "$avd_name" -no-window -no-audio -no-boot-anim \
   -no-snapshot -wipe-data -gpu swiftshader_indirect -accel on -port "$emulator_port" \
