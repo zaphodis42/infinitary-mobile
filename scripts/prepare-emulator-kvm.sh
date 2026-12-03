@@ -42,7 +42,7 @@ if [[ ! -r "$node" || ! -w "$node" ]]; then
   fi
 
   # Keep the shared mask unchanged so existing user and group entries retain their effective rights.
-  sudo setfacl --no-mask -m "u:$(id -u):rw,m::$preserved_mask" -- "$node"
+  sudo setfacl --no-mask -m "u:$(id -u):rw" -- "$node"
   if ! acl_after="$(getfacl -n -p -- "$node")"; then
     printf 'Could not verify the KVM ACL after the scoped grant.\n' >&2
     exit 1

@@ -66,6 +66,9 @@ jobs:
       - name: Run lint and JVM unit-test task
         run: ./gradlew --no-daemon --console=plain :app:lintDebug :app:testDebugUnitTest
 
+      - name: Check KVM ACL mask race
+        run: scripts/check-emulator-kvm-acl-mask-race.sh
+
       - name: Launch and test on API 29
         run: |
           set -euo pipefail
