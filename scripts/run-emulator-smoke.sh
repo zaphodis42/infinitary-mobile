@@ -15,6 +15,22 @@ export ANDROID_HOME="$sdk_root"
 export ANDROID_SDK_ROOT="$sdk_root"
 if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
   printf 'The CI runner needs readable and writable /dev/kvm for this emulator check.\n' >&2
+  id >&2
+  readable=no
+  writable=no
+  if [[ -r /dev/kvm ]]; then readable=yes; fi
+  if [[ -w /dev/kvm ]]; then writable=yes; fi
+  printf 'KVM access as the current user: read=%s write=%s\n' "$readable" "$writable" >&2
+  if [[ -e /dev/kvm || -L /dev/kvm ]]; then
+    if ! stat -Lc 'KVM device: type=%F mode=%a owner=%u group=%g' -- /dev/kvm >&2; then
+      printf 'Could not read KVM device metadata.\n' >&2
+    fi
+    if ! getfacl -p -- /dev/kvm >&2; then
+      printf 'Could not read the KVM device ACL.\n' >&2
+    fi
+  else
+    printf 'KVM device is absent: /dev/kvm\n' >&2
+  fi
   exit 1
 fi
 
