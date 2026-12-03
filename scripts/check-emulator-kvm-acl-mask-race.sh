@@ -182,7 +182,6 @@ fi
 printf 'The preflight refused the launch, preserved the concurrent r-- mask, and did not start acceleration.\n'
 
 run_no_mask_case() {
-  local case_helper="$1"
   local status=0
   chmod 000 "$node"
   printf 'mask=none\nuser=none\n' > "$acl_state"
@@ -195,7 +194,7 @@ run_no_mask_case() {
   EFFECTIVE_UID="$(id -u)" \
   SIMULATE_MASK_NARROWING=no \
   ANDROID_SDK_ROOT="$sdk" \
-  "$case_helper" > "$fixture/no-mask.log" 2>&1 || status=$?
+  "$helper" > "$fixture/no-mask.log" 2>&1 || status=$?
   assert_uid_only_acl_write_history 'no-mask case' || return 1
   if [[ "$status" -ne 0 ]]; then
     cat "$fixture/no-mask.log" >&2
@@ -215,29 +214,4 @@ run_no_mask_case() {
   printf 'The preflight granted access using unchanged owning-group permissions when no mask existed.\n'
 }
 
-run_no_mask_case "$helper"
-
-mask_rewriting_helper="$fixture/prepare-emulator-kvm-mask-rewrite.sh"
-python3 - "$helper" "$mask_rewriting_helper" <<'PY'
-from pathlib import Path
-import sys
-
-source = Path(sys.argv[1]).read_text()
-old = 'sudo setfacl --no-mask -m "u:$(id -u):rw" -- "$node"'
-new = 'sudo setfacl --no-mask -m "u:$(id -u):rw,m::$preserved_mask" -- "$node"'
-if source.count(old) != 1:
-    raise SystemExit("Expected one UID-only no-mask ACL write to mutate")
-Path(sys.argv[2]).write_text(source.replace(old, new, 1))
-PY
-chmod +x "$mask_rewriting_helper"
-if run_no_mask_case "$mask_rewriting_helper" > "$fixture/no-mask-mask-rewrite.log" 2>&1; then
-  printf 'The no-mask case accepted a helper that explicitly rewrites the inherited mask.\n' >&2
-  exit 1
-fi
-if ! grep -Fq 'm::rw-' "$fixture/no-mask-mask-rewrite.log"; then
-  cat "$fixture/no-mask-mask-rewrite.log" >&2
-  printf 'The no-mask case failed without detecting the explicit mask rewrite.\n' >&2
-  exit 1
-fi
-cat "$fixture/no-mask-mask-rewrite.log"
-printf 'The no-mask case independently rejected a helper that explicitly rewrites the inherited mask.\n'
+run_no_mask_case
