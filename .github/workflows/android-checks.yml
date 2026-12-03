@@ -78,11 +78,26 @@ jobs:
             exit 1
           fi
           stat -Lc '%F %a uid=%u gid=%g' -- "$node"
-          getfacl -p -- "$node"
+          acl_before="$(getfacl -p -- "$node")"
+          printf '%s\n' "$acl_before"
           if [[ ! -r "$node" || ! -w "$node" ]]; then
-            sudo setfacl -m "u:$(id -u):rw" -- "$node"
+            mask_before="$(awk -F: '$1 == "mask" && $2 == "" { print $3; exit }' <<< "$acl_before")"
+            group_permissions="$(awk -F: '$1 == "group" && $2 == "" { print $3; exit }' <<< "$acl_before")"
+            preserved_mask="${mask_before:-$group_permissions}"
+            if [[ -z "$preserved_mask" || "$preserved_mask" != *r* || "$preserved_mask" != *w* ]]; then
+              printf 'KVM ACL cannot grant read/write without widening existing access; refusing to change permissions.\n' >&2
+              exit 1
+            fi
+            # Keep the shared mask unchanged so existing user and group entries retain their effective rights.
+            sudo setfacl --no-mask -m "u:$(id -u):rw,m::$preserved_mask" -- "$node"
+            acl_after="$(getfacl -p -- "$node")"
+            printf '%s\n' "$acl_after"
+            mask_after="$(awk -F: '$1 == "mask" && $2 == "" { print $3; exit }' <<< "$acl_after")"
+            if [[ "$mask_after" != "$preserved_mask" ]]; then
+              printf 'KVM ACL mask changed unexpectedly; refusing to continue.\n' >&2
+              exit 1
+            fi
           fi
-          getfacl -p -- "$node"
           [[ -r "$node" && -w "$node" ]]
           accel="$(LC_ALL=C "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check 2>&1)" || { printf '%s\n' "$accel" >&2; exit 1; }
           printf '%s\n' "$accel"
