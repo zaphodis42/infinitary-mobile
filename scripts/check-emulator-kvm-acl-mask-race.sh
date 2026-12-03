@@ -15,7 +15,7 @@ trap 'rm -rf -- "$fixture"' EXIT
 bin="$fixture/bin"
 sdk="$fixture/sdk"
 node="$fixture/kvm-device"
-helper="$fixture/prepare-emulator-kvm.sh"
+helper="$root/scripts/prepare-emulator-kvm.sh"
 acl_state="$fixture/acl-state"
 call_log="$fixture/setfacl-call"
 accel_log="$fixture/acceleration-call"
@@ -25,21 +25,6 @@ chmod 000 "$node"
 printf 'mask=rw-\nuser=none\n' > "$acl_state"
 printf '#!/usr/bin/env bash\nprintf "KVM acceleration is installed and usable\\n" > "$ACCEL_LOG"\nprintf "KVM acceleration is installed and usable\\n"\n' > "$sdk/emulator/emulator"
 chmod +x "$sdk/emulator/emulator"
-
-python3 - "$root/scripts/prepare-emulator-kvm.sh" "$helper" "$node" <<'PY'
-from pathlib import Path
-import sys
-
-source = Path(sys.argv[1]).read_text()
-if source.count("node=/dev/kvm") != 1:
-    raise SystemExit("Expected one KVM device declaration")
-source = source.replace("node=/dev/kvm", f'node="{sys.argv[3]}"', 1)
-if source.count('if [[ ! -c "$node" ]]; then') != 1:
-    raise SystemExit("Expected one character-device guard")
-source = source.replace('if [[ ! -c "$node" ]]; then', 'if [[ ! -e "$node" ]]; then', 1)
-Path(sys.argv[2]).write_text(source)
-PY
-chmod +x "$helper"
 
 assert_uid_only_acl_write_history() {
   local scenario="$1"
@@ -149,7 +134,7 @@ EOF
 
 cat > "$bin/stat" <<'EOF'
 #!/usr/bin/env bash
-printf 'KVM device: type=character special file mode=660 owner=0 group=993\n'
+printf 'KVM device: type=regular file (disposable fixture node)\n'
 EOF
 
 chmod +x "$bin/getfacl" "$bin/setfacl" "$bin/sudo" "$bin/stat"
@@ -161,7 +146,7 @@ ACCEL_LOG="$accel_log" \
 KVM_NODE="$node" \
 EFFECTIVE_UID="$(id -u)" \
 ANDROID_SDK_ROOT="$sdk" \
-"$helper" > "$fixture/preflight.log" 2>&1 || status=$?
+bash -c 'source "$1"; prepare_emulator_kvm_for_node "$KVM_NODE"' kvm-acl-fixture "$helper" > "$fixture/preflight.log" 2>&1 || status=$?
 assert_uid_only_acl_write_history 'concurrent-mask case'
 
 if [[ "$status" -eq 0 ]]; then
@@ -194,7 +179,7 @@ run_no_mask_case() {
   EFFECTIVE_UID="$(id -u)" \
   SIMULATE_MASK_NARROWING=no \
   ANDROID_SDK_ROOT="$sdk" \
-  "$helper" > "$fixture/no-mask.log" 2>&1 || status=$?
+  bash -c 'source "$1"; prepare_emulator_kvm_for_node "$KVM_NODE"' kvm-acl-fixture "$helper" > "$fixture/no-mask.log" 2>&1 || status=$?
   assert_uid_only_acl_write_history 'no-mask case' || return 1
   if [[ "$status" -ne 0 ]]; then
     cat "$fixture/no-mask.log" >&2
